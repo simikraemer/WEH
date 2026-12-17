@@ -125,29 +125,32 @@ if ($posted && (isset($_POST['sendpost']) || isset($_POST['toggleAdminPanel'])))
             if ($device === '' || $hersteller === '' || preg_match('/[\x00-\x1F\x7F]/', $description)) {
                 throw new InvalidArgumentException('Bitte gib Gerät und Hersteller an, ohne Steuerzeichen.');
             }
-            $file = $_FILES['file'] ?? null;
-            if (!is_array($file) || ($file['error'] ?? null) !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) {
-                throw new InvalidArgumentException('Bitte lade ein Bild hoch. Prüfe gegebenenfalls die Dateigröße.');
-            }
-            $info = @getimagesize($file['tmp_name']);
-            $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
-            $formats = ['image/jpeg' => 'jpg', 'image/png' => 'png'];
-            if (!isset($formats[$mime]) || !$info || ($info['mime'] ?? '') !== $mime) {
-                throw new InvalidArgumentException('Nur gültige JPG-, JPEG- und PNG-Bilder sind erlaubt.');
-            }
-            $directory = __DIR__ . '/pskpictures';
-            if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
-                throw new RuntimeException('Upload directory unavailable.');
-            }
             $zeit = time();
-            // Keep timestamp-based filenames, but avoid overwriting concurrent uploads.
-            $fileName = $zeit . '-' . bin2hex(random_bytes(8)) . '.' . $formats[$mime];
-            $relative = 'pskpictures/' . $fileName;
-            $destination = __DIR__ . '/' . $relative;
-            if (!move_uploaded_file($file['tmp_name'], $destination)) {
-                throw new RuntimeException('Upload failed.');
+            $relative = '';
+            $file = $_FILES['file'] ?? null;
+            if ($file !== null && (!is_array($file) || ($file['error'] ?? null) !== UPLOAD_ERR_NO_FILE)) {
+                if (!is_array($file) || ($file['error'] ?? null) !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) {
+                    throw new InvalidArgumentException('Das Bild konnte nicht hochgeladen werden. Prüfe gegebenenfalls die Dateigröße.');
+                }
+                $info = @getimagesize($file['tmp_name']);
+                $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
+                $formats = ['image/jpeg' => 'jpg', 'image/png' => 'png'];
+                if (!isset($formats[$mime]) || !$info || ($info['mime'] ?? '') !== $mime) {
+                    throw new InvalidArgumentException('Nur gültige JPG-, JPEG- und PNG-Bilder sind erlaubt.');
+                }
+                $directory = __DIR__ . '/pskpictures';
+                if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+                    throw new RuntimeException('Upload directory unavailable.');
+                }
+                // Keep timestamp-based filenames, but avoid overwriting concurrent uploads.
+                $fileName = $zeit . '-' . bin2hex(random_bytes(8)) . '.' . $formats[$mime];
+                $relative = 'pskpictures/' . $fileName;
+                $destination = __DIR__ . '/' . $relative;
+                if (!move_uploaded_file($file['tmp_name'], $destination)) {
+                    throw new RuntimeException('Upload failed.');
+                }
+                $filePath = $destination;
             }
-            $filePath = $destination;
             $stmt = psk_query($conn, 'INSERT INTO pskonly (uid, tstamp, mac, beschreibung, pfad) VALUES (?,?,?,?,?)', 'iisss', [$uid, $zeit, $mac, $description, $relative]);
             $stmt->close();
             $filePath = null;
@@ -301,7 +304,7 @@ $stmt->close();
         <section class="psk-panel">
             <h2>Neues Gerät registrieren</h2>
             <div class="psk-instructions">
-                <p>Hier kannst du ein Gerät für <strong>weh-pskonly</strong> registrieren. Lade ein Bild hoch, auf dem die MAC-Adresse eindeutig dem Gerät zugeordnet werden kann.</p>
+                <p>Hier kannst du ein Gerät für <strong>weh-pskonly</strong> registrieren. Optional kannst du ein Bild hochladen, auf dem die MAC-Adresse eindeutig dem Gerät zugeordnet werden kann.</p>
                 <p class="psk-muted">Wir versuchen, die Anfrage innerhalb einer Woche zu beantworten. Die Zugangsdaten werden per E-Mail mitgeteilt.</p>
             </div>
             <form method="post" action="PSK.php" enctype="multipart/form-data">
@@ -311,7 +314,7 @@ $stmt->close();
                     <div class="psk-field psk-wide"><label for="mac">MAC-Adresse</label><input class="psk-input" id="mac" name="mac" value="<?= psk_h($mac) ?>" placeholder="12:34:56:78:9A:BC" required autocomplete="off" spellcheck="false" maxlength="17"></div>
                     <div class="psk-field"><label for="device">Gerät</label><input class="psk-input" id="device" name="device" value="<?= psk_h($device) ?>" placeholder="z. B. Echo Dot" required></div>
                     <div class="psk-field"><label for="hersteller">Hersteller</label><input class="psk-input" id="hersteller" name="hersteller" value="<?= psk_h($hersteller) ?>" placeholder="z. B. Amazon" required></div>
-                    <div class="psk-field psk-wide"><label for="file">Bild als Nachweis</label><input class="psk-input psk-file" type="file" id="file" name="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" required><span class="psk-muted">JPG, JPEG oder PNG</span></div>
+                    <div class="psk-field psk-wide"><label for="file">Bild als Nachweis (optional)</label><input class="psk-input psk-file" type="file" id="file" name="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png"><span class="psk-muted">JPG, JPEG oder PNG</span></div>
                 </div>
                 <button type="submit" class="psk-submit">Registrieren</button>
             </form>

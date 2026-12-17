@@ -780,11 +780,15 @@ function d2_modal_psk(mysqli $conn, int $id): string
             <label><input type="radio" name="decision" value="pskdeclined"> <span class="d2-red">Abgelehnt</span></label>
         </div>
 
+        <label class="d2-full-label d2-decline-reason">Grund für Ablehnung
+            <input type="text" name="kommentar" placeholder="Grund für die Ablehnung ..." disabled>
+        </label>
+
         <div class="d2-hint">
             Bei Accept erhält der User eine automatisierte Mail mit Credentials und die MAC wird in macauth eingetragen.<br>
             Bei WEH wird der WLC-Abgleich automatisch über run_script.php gestartet.<br>
             Bei TvK wird kein WLC-Abgleich gestartet, da tvk-pskonly aktuell kein MAC-Filtering hat.<br>
-            Bei Decline wird nur der Status der Anfrage geändert.
+            Bei Decline wird die Anfrage abgelehnt und der User per Mail über die Ablehnung und den angegebenen Grund informiert.
         </div>
 
         <button type="submit" class="d2-submit">Hau raus!</button>
@@ -1309,13 +1313,50 @@ function d2_handle_action(mysqli $conn): void
     }
 
     if ($decision === 'pskdeclined') {
-        $sql = "UPDATE pskonly SET status = -1 WHERE id = ?";
+        $kommentar = $_POST['kommentar'] ?? '';
+        if (!is_string($kommentar)) {
+            d2_json(['ok' => false, 'error' => 'Ungültiger Ablehnungsgrund.'], 400);
+        }
+        $kommentar = trim($kommentar);
+
+        $sql = "SELECT u.username, u.firstname, u.turm, p.mac FROM pskonly p JOIN users u ON u.uid = p.uid WHERE p.id = ? AND p.status = 0 LIMIT 1";
         $stmt = mysqli_prepare($conn, $sql);
         mysqli_stmt_bind_param($stmt, 'i', $id);
         mysqli_stmt_execute($stmt);
+        mysqli_stmt_bind_result($stmt, $username, $firstname, $pskturm, $mac);
+        $found = mysqli_stmt_fetch($stmt);
         $stmt->close();
+        if (!$found) {
+            d2_json(['ok' => false, 'error' => 'Offene PSK-Anfrage nicht gefunden.'], 409);
+        }
+
+        $to = $username . '@' . $pskturm . '.rwth-aachen.de';
+        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+            d2_json(['ok' => false, 'error' => 'Ungültige E-Mail-Adresse des Nutzers.'], 400);
+        }
+
+        $sql = "UPDATE pskonly SET status = -1 WHERE id = ? AND status = 0";
+        $stmt = mysqli_prepare($conn, $sql);
+        mysqli_stmt_bind_param($stmt, 'i', $id);
+        $updated = mysqli_stmt_execute($stmt) && mysqli_stmt_affected_rows($stmt) === 1;
+        $stmt->close();
+        if (!$updated) {
+            d2_json(['ok' => false, 'error' => 'PSK-Anfrage konnte nicht abgelehnt werden oder wurde bereits bearbeitet.'], 409);
+        }
+
+        $message = "Dear " . $firstname . ",\n\nyour request to register the device " . $mac . " for " . $pskturm . "-pskonly was declined.";
+        if ($kommentar !== '') {
+            $message .= "\n\nThis is the reason:\n" . $kommentar;
+        }
+        $message .= "\n\nBest Regards,\nNetzwerk-AG WEH e.V.";
+        $subject = $pskturm . '-pskonly - Declined Registration';
+        $headers = 'From: ' . $address . "\r\n";
+        $headers .= "Reply-To: netag@weh.rwth-aachen.de\r\n";
+        $headers .= "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n";
+        $mailOk = mail($to, $subject, $message, $headers);
 
         $terminal[] = "PSK-Anfrage #{$id} abgelehnt.";
+        $terminal[] = $mailOk ? 'Mail erfolgreich versendet.' : 'Fehler beim Versenden der Mail.';
         d2_json(['ok' => true, 'message' => 'PSK-Anfrage abgelehnt.', 'terminal' => implode("\n", $terminal), 'refresh' => true]);
     }
 
@@ -2206,7 +2247,7 @@ function d2ToggleDeclineReason(form) {
   const reason = form.querySelector(".d2-decline-reason");
   if (!reason) return;
   const input = reason.querySelector("input");
-  const show = !!form.querySelector('input[name="decision"][value="decline"]:checked');
+  const show = !!form.querySelector('input[name="decision"][value="decline"]:checked, input[name="decision"][value="pskdeclined"]:checked');
   reason.classList.toggle("d2-visible", show);
   if (input) {
     input.disabled = !show;
